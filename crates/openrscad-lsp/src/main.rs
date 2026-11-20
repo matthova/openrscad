@@ -222,7 +222,7 @@ fn render_to_file(
 
     // 2D vector export needs only contours.
     if matches!(ext.as_str(), "dxf" | "svg") {
-        let kernel = openrscad_geom::ManifoldKernel::new();
+        let kernel = openrscad_geom::DefaultKernel::new();
         return match openrscad_geom::render_contours_with(&out.node, &kernel) {
             Ok(Some(contours)) => {
                 let text = if ext == "dxf" {
@@ -253,7 +253,7 @@ fn render_to_file(
     let mut cache = openrscad_geom::GeomCache::new();
     let (mesh, _warns) = match openrscad_geom::render_cached_warns(
         &out.node,
-        &openrscad_geom::ManifoldKernel::new(),
+        &openrscad_geom::DefaultKernel::new(),
         &mut cache,
     ) {
         Ok(v) => v,
@@ -451,7 +451,7 @@ fn render_preview(source: &str, base_dir: &str, overlay: Overlay) -> PreviewMsg 
         Ok(o) => o,
         Err(e) => return PreviewMsg::Err(format!("evaluation error: {}", e.message)),
     };
-    let kernel = openrscad_geom::ManifoldKernel::new();
+    let kernel = openrscad_geom::DefaultKernel::new();
     let mut cache = openrscad_geom::GeomCache::new();
     let (mesh, _warns) = match openrscad_geom::render_cached_warns(&out.node, &kernel, &mut cache) {
         Ok(v) => v,

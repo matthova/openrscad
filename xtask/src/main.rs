@@ -43,6 +43,11 @@ fn main() {
             }
         }
         "bench" => run_bench(&root),
+        "kernels" => {
+            if !run_kernels(&root) {
+                std::process::exit(1);
+            }
+        }
         "warm-gate" => {
             if !run_warm_gate(&root) {
                 std::process::exit(1);
@@ -51,7 +56,7 @@ fn main() {
         other => {
             eprintln!("unknown command: {other}");
             eprintln!(
-                "usage: xtask [bless-echo|echo|bless-geom|geom|bless-bosl2|bosl2|bench|warm-gate]"
+                "usage: xtask [bless-echo|echo|bless-geom|geom|bless-bosl2|bosl2|bench|kernels|warm-gate]"
             );
             std::process::exit(2);
         }
@@ -614,7 +619,7 @@ fn run_warm_gate(root: &Path) -> bool {
     println!("{:<14} {:>10} {:>10} {:>8}", "model", "cold", "warm", "");
     println!("{}", "-".repeat(44));
 
-    let kernel = openrscad_geom::ManifoldKernel::new();
+    let kernel = openrscad_geom::DefaultKernel::new();
     let mut all_ok = true;
     for path in &models {
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("?");
@@ -710,7 +715,7 @@ fn warm_edit_bench(root: &Path, models: &[(&str, &str)]) {
         "model", "cold", "warm", "speed-up"
     );
     println!("{}", "-".repeat(46));
-    let kernel = openrscad_geom::ManifoldKernel::new();
+    let kernel = openrscad_geom::DefaultKernel::new();
     for (name, rel) in models {
         let path = root.join(rel);
         let Ok(src) = fs::read_to_string(&path) else {
@@ -743,6 +748,189 @@ fn warm_edit_bench(root: &Path, models: &[(&str, &str)]) {
         println!("{:<12} {:>10.1} {:>10.2} {:>10}", name, cold, warm, speedup);
     }
     println!("\n(warm = unchanged tree, all cache hits — the incremental-edit floor.)");
+}
+
+/// Every geometry kernel compiled into this build, labelled for reports.
+fn available_kernels() -> Vec<(&'static str, Box<dyn openrscad_geom::Kernel>)> {
+    let mut v: Vec<(&'static str, Box<dyn openrscad_geom::Kernel>)> = Vec::new();
+    #[cfg(feature = "cpp-kernel")]
+    v.push((
+        "manifold (C++)",
+        Box::new(openrscad_geom::ManifoldKernel::new()),
+    ));
+    v.push((
+        if cfg!(feature = "parallel") {
+            "manifold-rust (parallel)"
+        } else {
+            "manifold-rust"
+        },
+        Box::new(openrscad_geom::RustManifoldKernel::new()),
+    ));
+    v
+}
+
+/// Kernel differential + benchmark: render every `benches/models` and
+/// `corpus/geom` case cold (fresh cache, best of 3) with each kernel compiled
+/// into this build, and compare success, manifoldness, component count, volume
+/// and bounding box against the first kernel (C++ Manifold in a default build).
+///
+/// Fails only when kernels disagree on success/manifoldness/components or
+/// volume/bbox beyond the geom oracle's tolerances; timings are informational.
+/// Run in release for meaningful numbers, e.g.
+/// `cargo run --release -p xtask -- kernels` and again with
+/// `--features parallel` to measure the pure-Rust kernel's Rayon mode.
+fn run_kernels(root: &Path) -> bool {
+    const RUNS: usize = 3;
+    let kernels = available_kernels();
+    let mut cases: Vec<PathBuf> = scad_cases(&root.join("benches/models"));
+    cases.extend(scad_cases(&root.join("corpus/geom")));
+    if cases.is_empty() {
+        eprintln!("kernels: no cases found — refusing to pass vacuously");
+        return false;
+    }
+
+    let names: Vec<&str> = kernels.iter().map(|(n, _)| *n).collect();
+    println!(
+        "Kernel comparison — cold render, best of {RUNS} runs (ms). Kernels: {}\n",
+        names.join(", ")
+    );
+    let mut header = format!("{:<34}", "case");
+    for n in &names {
+        header.push_str(&format!(" {n:>24}"));
+    }
+    if kernels.len() > 1 {
+        header.push_str(&format!(" {:>8}  diff", "×"));
+    }
+    println!("{header}");
+    println!("{}", "-".repeat(header.chars().count() + 8));
+
+    let mut totals = vec![0.0f64; kernels.len()];
+    let mut divergent = 0usize;
+    for case in &cases {
+        let rel = case.strip_prefix(root).unwrap_or(case).to_string_lossy();
+        let label: String = rel
+            .trim_start_matches("corpus/")
+            .trim_start_matches("benches/")
+            .trim_end_matches(".scad")
+            .chars()
+            .take(34)
+            .collect();
+        let dir = case
+            .parent()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".into());
+        let Ok(src) = fs::read_to_string(case) else {
+            continue;
+        };
+        let Ok(prog) = openrscad_syntax::parse(&src) else {
+            println!("{label:<34} (parse error, skipped)");
+            continue;
+        };
+        let Ok(out) = openrscad_eval::eval_program_with(&prog, &DiskResolver::default(), &dir)
+        else {
+            println!("{label:<34} (eval error, skipped)");
+            continue;
+        };
+
+        let mut results: Vec<(Option<f64>, Result<GeomMetrics, String>)> = Vec::new();
+        for (_, kernel) in &kernels {
+            let mut best: Option<f64> = None;
+            let mut mesh = Err(String::new());
+            for _ in 0..RUNS {
+                let mut cache = openrscad_geom::GeomCache::new();
+                let t0 = Instant::now();
+                let r = openrscad_geom::render_cached(&out.node, kernel.as_ref(), &mut cache);
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                match r {
+                    Ok(m) => {
+                        best = Some(best.map_or(ms, |b| b.min(ms)));
+                        mesh = Ok(m);
+                    }
+                    Err(e) => {
+                        mesh = Err(e.to_string());
+                        break;
+                    }
+                }
+            }
+            results.push((best, mesh.map(|m| metrics(&m))));
+        }
+
+        let mut line = format!("{label:<34}");
+        for (i, (t, m)) in results.iter().enumerate() {
+            let cell = match (t, m) {
+                (Some(t), Ok(_)) => {
+                    totals[i] += t;
+                    format!("{t:.1}")
+                }
+                _ => "FAIL".into(),
+            };
+            line.push_str(&format!(" {cell:>24}"));
+        }
+        if kernels.len() > 1 {
+            let speed = match (results[0].0, results[1].0) {
+                (Some(a), Some(b)) if b > 0.0 => format!("{:.2}", a / b),
+                _ => "-".into(),
+            };
+            let diffs = kernel_diffs(&results[0].1, &results[1].1);
+            if !diffs.is_empty() {
+                divergent += 1;
+            }
+            line.push_str(&format!(" {speed:>8}  {}", diffs.join("; ")));
+        } else if let Err(e) = &results[0].1 {
+            line.push_str(&format!("  {e}"));
+        }
+        println!("{line}");
+    }
+
+    let mut total_line = format!("{:<34}", "total");
+    for t in &totals {
+        total_line.push_str(&format!(" {:>24}", format!("{t:.0}")));
+    }
+    println!("{}\n{total_line}", "-".repeat(34 + 25 * totals.len()));
+    if kernels.len() > 1 {
+        println!(
+            "\n(× = {} time / {} time; higher means the second kernel is faster.)",
+            names[0], names[1]
+        );
+        println!("kernels: {divergent}/{} cases diverge", cases.len());
+    }
+    divergent == 0
+}
+
+/// Disagreements between two kernels' renders of the same tree, using the geom
+/// oracle's tolerances. Triangle counts are not compared: triangulation is an
+/// implementation detail of each kernel.
+fn kernel_diffs(a: &Result<GeomMetrics, String>, b: &Result<GeomMetrics, String>) -> Vec<String> {
+    let (a, b) = match (a, b) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(_), Err(_)) => return Vec::new(),
+        (Ok(_), Err(e)) => return vec![format!("second failed: {e}")],
+        (Err(e), Ok(_)) => return vec![format!("first failed: {e}")],
+    };
+    let mut d = Vec::new();
+    if a.manifold != b.manifold {
+        d.push(format!("manifold {} vs {}", a.manifold, b.manifold));
+    }
+    if a.components != b.components {
+        d.push(format!("components {} vs {}", a.components, b.components));
+    }
+    let rel = (a.volume - b.volume).abs() / a.volume.abs().max(1e-9);
+    if rel > VOL_REL && (a.volume - b.volume).abs() > VOL_ABS {
+        d.push(format!("volume {:.4} vs {:.4}", a.volume, b.volume));
+    }
+    match (a.bbox, b.bbox) {
+        (Some((amin, amax)), Some((bmin, bmax))) => {
+            let off = (0..3)
+                .map(|i| (amin[i] - bmin[i]).abs().max((amax[i] - bmax[i]).abs()))
+                .fold(0.0, f64::max);
+            if off > BBOX_ABS {
+                d.push(format!("bbox off by {off:.4}"));
+            }
+        }
+        (None, None) => {}
+        _ => d.push("bbox presence differs".into()),
+    }
+    d
 }
 
 /// Best-of-`runs` full-process wall-clock in ms; `None` if the command fails.

@@ -1025,7 +1025,7 @@ fn run() -> Result<()> {
         Some(format @ (OutputFormat::Dxf | OutputFormat::Svg | OutputFormat::Pdf)),
     ) = (&cli.output, format)
     {
-        let kernel = openrscad_geom::ManifoldKernel::new();
+        let kernel = openrscad_geom::DefaultKernel::new();
         match openrscad_geom::render_contours_with(&out.node, &kernel) {
             Ok(Some(contours)) => {
                 let bytes: Vec<u8> = match format {
@@ -1057,7 +1057,7 @@ fn run() -> Result<()> {
     let mut geom_cache = openrscad_geom::GeomCache::new();
     let (mesh, geom_warnings) = openrscad_geom::render_cached_warns(
         &out.node,
-        &openrscad_geom::ManifoldKernel::new(),
+        &openrscad_geom::DefaultKernel::new(),
         &mut geom_cache,
     )
     .context("rendering geometry")?;

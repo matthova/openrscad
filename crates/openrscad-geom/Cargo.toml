@@ -20,5 +20,15 @@ geo = { workspace = true }
 miniz_oxide = { workspace = true }
 
 # C++ Manifold kernel — native only (does not target wasm32-unknown-unknown).
+# Optional: without the `cpp-kernel` feature, native builds use the pure-Rust
+# kernel and need no C++ toolchain or cmake.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-manifold-csg = "0.3"
+manifold-csg = { version = "0.3", optional = true }
+
+[features]
+default = ["cpp-kernel"]
+# Native default kernel = C++ Manifold. No effect on wasm32, which always uses
+# the pure-Rust kernel.
+cpp-kernel = ["dep:manifold-csg"]
+# Rayon parallelism inside the pure-Rust kernel (native only in practice).
+parallel = ["manifold-rust/parallel"]

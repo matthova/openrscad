@@ -81,6 +81,52 @@ jobs:
       - name: Build wasm engine target
         run: cargo build -p openrscad-wasm --target wasm32-unknown-unknown
 
+  # Native build on the pure-Rust kernel (`--no-default-features` drops the
+  # `cpp-kernel` feature, so manifold-csg is not built or linked). No cmake is
+  # installed on purpose: a C++ dependency creeping back in fails the build.
+  test-rust-kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-rust-kernel-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Assert manifold-csg is absent
+        run: |
+          if cargo tree --workspace --no-default-features -e normal -i manifold-csg >/dev/null 2>&1; then
+            echo "manifold-csg is in the pure-Rust dependency tree" >&2
+            exit 1
+          fi
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace --no-default-features
+
+      - name: Geometry oracle
+        run: cargo run -p xtask --no-default-features -- geom
+
+      - name: BOSL2 function suite
+        run: cargo run -p xtask --no-default-features -- bosl2
+
+      - name: Warm-edit gate
+        run: cargo run -p xtask --no-default-features -- warm-gate
+
   # Typecheck and build the web playground on every PR. deploy-pages.yml only
   # runs tsc/vite on push to main, so without this a PR can merge TypeScript
   # that breaks the live site and the breakage is only found at deploy time.

@@ -348,7 +348,7 @@ fn eval_and_render(
         diagnostic: openrscad_eval::eval_error_diagnostic(&e),
     })?;
     let is_2d = openrscad_geom::is_2d(&out.node);
-    let kernel = openrscad_geom::ManifoldKernel::new();
+    let kernel = openrscad_geom::DefaultKernel::new();
     let (mesh, diag) = {
         let mut cache = cache.lock().unwrap();
         let render = if preview {
@@ -411,7 +411,7 @@ fn render(
                 // Preview color channel — only when the model uses color/`#`/`%`.
                 let (preview_positions, preview_normals, groups) =
                     if openrscad_geom::has_display_attrs(&out.node) {
-                        let kernel = openrscad_geom::ManifoldKernel::new();
+                        let kernel = openrscad_geom::DefaultKernel::new();
                         let mut cache = cache.lock().unwrap();
                         match openrscad_geom::render_groups_cached(&out.node, &kernel, &mut cache) {
                             Ok(g) => openrscad_geom::preview_channel(&g),
@@ -428,7 +428,7 @@ fn render(
                     .tris
                     .is_empty()
                 {
-                    let kernel = openrscad_geom::ManifoldKernel::new();
+                    let kernel = openrscad_geom::DefaultKernel::new();
                     let mut cache = cache.lock().unwrap();
                     match openrscad_geom::render_provenance_cached(&out.node, &kernel, &mut cache) {
                         Ok(g) => openrscad_geom::provenance_channel(&g),
@@ -530,7 +530,7 @@ fn save_model(
                 &overrides(&param_names, &param_values),
             )
             .map_err(|e| format!("evaluation error: {}", e.message))?;
-            let kernel = openrscad_geom::ManifoldKernel::new();
+            let kernel = openrscad_geom::DefaultKernel::new();
             let contours = {
                 let mut geom_cache = cache.lock().unwrap();
                 openrscad_geom::render_contours_cached(&out.node, &kernel, &mut geom_cache)
@@ -1447,7 +1447,7 @@ mod tests {
             let (mesh, out, _, _) =
                 eval_and_render(&cache, src, ".", &[], &[], &[], &[], &[], &[], false).unwrap();
             assert!(!mesh.tris.is_empty(), "{src} produced no geometry");
-            let kernel = openrscad_geom::ManifoldKernel::new();
+            let kernel = openrscad_geom::DefaultKernel::new();
             let groups = {
                 let mut c = cache.lock().unwrap();
                 openrscad_geom::render_provenance_cached(&out.node, &kernel, &mut c).unwrap()

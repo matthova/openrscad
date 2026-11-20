@@ -125,6 +125,8 @@ notes.
    macOS: `brew install cmake` (compiler ships with the Xcode CLT from step 5).
    Debian/Ubuntu: `apt install cmake build-essential`. Windows: CMake + the MSVC
    "Desktop development with C++" workload.
+   Optional: skip it by building with the pure-Rust kernel (see
+   [Geometry kernels](#geometry-kernels)).
 3. **Node.js 18+ and npm** — for the web and desktop UIs (`brew install node`).
 4. **wasm-pack + the wasm target** — compiles the engine to wasm:
    ```sh
@@ -141,7 +143,32 @@ cargo build --release
 cargo test
 ```
 
-### Web playground
+### Geometry kernels
+
+Native builds use the C++ Manifold library by default (the `cpp-kernel`
+feature). Turning default features off selects the pure-Rust port,
+[`manifold-rust`](https://crates.io/crates/manifold-rust) — the same kernel the
+browser runs — and builds without cmake or a C++ compiler:
+
+```sh
+cargo build --release -p openrscad-cli --no-default-features
+cargo test --workspace --no-default-features
+cargo run -p xtask --no-default-features -- geom   # oracles run on either kernel
+```
+
+`--features parallel` adds Rayon parallelism inside the pure-Rust kernel.
+`openrscad-lsp`, `xtask`, and the desktop app take the same features; library
+users of `openrscad-geom` pick a kernel with its `cpp-kernel` feature and get it
+from `openrscad_geom::DefaultKernel`.
+
+`cargo run --release -p xtask -- kernels` renders `benches/models` and
+`corpus/geom` with every kernel in the build and reports timings and
+geometric disagreements. On a 16-core Linux machine the pure-Rust kernel
+matches the C++ one on all but one case (`minkowski_union`, where the C++
+output fails the oracle's manifold check and the Rust output passes) and
+takes about 1.4× as long in total (≈300 ms vs ≈210 ms, dominated by
+`booleans`, where it is ≈1.7× slower); `parallel` trims about 5%.
+
 
 ```sh
 cd web && npm install
@@ -171,7 +198,7 @@ Zed, Emacs, VS Code, and a CLI file-watch loop is in
 | `openrscad-syntax` | lexer + parser → typed AST; customizer schema |
 | `openrscad-ir` | CSG tree/DAG node types |
 | `openrscad-eval` | tree-walk interpreter + bytecode VM: AST → CSG tree; `text()` |
-| `openrscad-geom` | fragments, tessellation, `Kernel` trait, Manifold backend, mesh/2D I/O |
+| `openrscad-geom` | fragments, tessellation, `Kernel` trait, Manifold backends (C++ and pure Rust), mesh/2D I/O |
 | `openrscad-cli` | the `openrscad` binary |
 | `openrscad-wasm` | wasm-bindgen engine surface (`render(source)` → mesh + diagnostics) |
 | `openrscad-lsp` | LSP language server: diagnostics, hover, completion, render command |
