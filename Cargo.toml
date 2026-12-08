@@ -22,7 +22,8 @@ rust-version = "1.85"
 openrscad-syntax = { path = "crates/openrscad-syntax" }
 openrscad-ir = { path = "crates/openrscad-ir" }
 openrscad-eval = { path = "crates/openrscad-eval" }
-openrscad-geom = { path = "crates/openrscad-geom" }
+# Kernel features are chosen per binary crate (see each crate's `cpp-kernel`).
+openrscad-geom = { path = "crates/openrscad-geom", default-features = false }
 
 logos = "0.15"
 thiserror = "2"

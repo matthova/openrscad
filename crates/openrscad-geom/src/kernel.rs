@@ -4,12 +4,14 @@
 //! trait:
 //!
 //! * [`ManifoldKernel`] — the C++ Manifold library via `manifold-csg`. Native
-//!   only; battle-tested and fast, but does not target
-//!   `wasm32-unknown-unknown`.
+//!   only, behind the `cpp-kernel` feature (on by default); battle-tested and
+//!   fast, but does not target `wasm32-unknown-unknown`.
 //! * [`RustManifoldKernel`] — the pure-Rust port of Manifold. Builds
-//!   everywhere, including wasm, and is the default backend in the browser.
+//!   everywhere, including wasm, and is the default backend in the browser and
+//!   in native builds without `cpp-kernel`.
 //!
-//! Both are differential-tested against each other on native builds.
+//! [`DefaultKernel`] names the backend the convenience entry points use. Both
+//! are differential-tested against each other on native `cpp-kernel` builds.
 
 use crate::mesh::Mesh;
 use crate::GeomError;
@@ -191,10 +193,32 @@ impl Kernel for RustManifoldKernel {
 // C++ backend: manifold-csg (native only)
 // ===================================================================
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpp-kernel", not(target_arch = "wasm32")))]
 pub use manifold_backend::ManifoldKernel;
 
-#[cfg(not(target_arch = "wasm32"))]
+/// The kernel used by [`render`](crate::render) and the other convenience entry
+/// points: C++ Manifold on native `cpp-kernel` builds, pure-Rust Manifold
+/// otherwise (wasm32, or native with default features off).
+#[cfg(all(feature = "cpp-kernel", not(target_arch = "wasm32")))]
+pub type DefaultKernel = ManifoldKernel;
+
+/// The kernel used by [`render`](crate::render) and the other convenience entry
+/// points: C++ Manifold on native `cpp-kernel` builds, pure-Rust Manifold
+/// otherwise (wasm32, or native with default features off).
+#[cfg(not(all(feature = "cpp-kernel", not(target_arch = "wasm32"))))]
+pub type DefaultKernel = RustManifoldKernel;
+
+/// Human-readable name of [`DefaultKernel`], for diagnostics and benchmarks.
+pub const DEFAULT_KERNEL_NAME: &str =
+    if cfg!(all(feature = "cpp-kernel", not(target_arch = "wasm32"))) {
+        "manifold (C++)"
+    } else if cfg!(feature = "parallel") {
+        "manifold-rust (parallel)"
+    } else {
+        "manifold-rust"
+    };
+
+#[cfg(all(feature = "cpp-kernel", not(target_arch = "wasm32")))]
 mod manifold_backend {
     use super::*;
     use manifold_csg::{Manifold, MeshGL64};

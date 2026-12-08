@@ -9,9 +9,9 @@ mod shape2d;
 mod tessellate;
 mod vector2d;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpp-kernel", not(target_arch = "wasm32")))]
 pub use kernel::ManifoldKernel;
-pub use kernel::{BoolmeshKernel, Kernel, RustManifoldKernel};
+pub use kernel::{BoolmeshKernel, DefaultKernel, Kernel, RustManifoldKernel, DEFAULT_KERNEL_NAME};
 pub use mesh::Mesh;
 pub use shape2d::Contour;
 pub use tessellate::{cube, cylinder, fragments, polyhedron, sphere};
@@ -23,11 +23,9 @@ pub use vector2d::{export_dxf, export_pdf, export_svg, import_dxf, import_svg};
 /// cannot surface geometry errors; first-party callers should prefer
 /// [`render_contours_with`].
 pub fn render_contours(node: &Node) -> Option<Vec<Contour>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let kernel = ManifoldKernel::new();
-    #[cfg(target_arch = "wasm32")]
-    let kernel = RustManifoldKernel::new();
-    render_contours_with(node, &kernel).ok().flatten()
+    render_contours_with(node, &DefaultKernel::new())
+        .ok()
+        .flatten()
 }
 
 /// Render a node's 2D profile with an explicit geometry kernel.
@@ -195,18 +193,9 @@ struct Ctx<'a> {
     errors: &'a mut Vec<String>,
 }
 
-/// Render a CSG tree to a mesh using the default kernel for the target:
-/// C++ Manifold on native, pure-Rust Manifold on wasm.
-#[cfg(not(target_arch = "wasm32"))]
+/// Render a CSG tree to a mesh using [`DefaultKernel`].
 pub fn render(node: &Node) -> Result<Mesh, GeomError> {
-    render_with(node, &ManifoldKernel::new())
-}
-
-/// Render a CSG tree to a mesh using the default kernel for the target:
-/// C++ Manifold on native, pure-Rust Manifold on wasm.
-#[cfg(target_arch = "wasm32")]
-pub fn render(node: &Node) -> Result<Mesh, GeomError> {
-    render_with(node, &RustManifoldKernel::new())
+    render_with(node, &DefaultKernel::new())
 }
 
 /// Render a CSG tree to a mesh using the given kernel (no persistent cache).
@@ -215,20 +204,12 @@ pub fn render_with(node: &Node, kernel: &dyn Kernel) -> Result<Mesh, GeomError> 
     render_cached(node, kernel, &mut cache)
 }
 
-/// Render colored preview groups using the default kernel (no persistent cache).
+/// Render colored preview groups using [`DefaultKernel`] (no persistent cache).
 /// The fused [`render`] stays the source of truth for stats/export; this is the
 /// preview/`color`-aware view (and the basis for colored 3MF export).
-#[cfg(not(target_arch = "wasm32"))]
 pub fn render_groups(node: &Node) -> Result<Vec<ColoredMesh>, GeomError> {
     let mut cache = GeomCache::new();
-    render_groups_cached(node, &ManifoldKernel::new(), &mut cache)
-}
-
-/// See [`render_groups`]. wasm target uses the pure-Rust kernel.
-#[cfg(target_arch = "wasm32")]
-pub fn render_groups(node: &Node) -> Result<Vec<ColoredMesh>, GeomError> {
-    let mut cache = GeomCache::new();
-    render_groups_cached(node, &RustManifoldKernel::new(), &mut cache)
+    render_groups_cached(node, &DefaultKernel::new(), &mut cache)
 }
 
 /// Render using the given kernel and a caller-owned [`GeomCache`], enabling
@@ -505,19 +486,11 @@ pub fn preview_channel(groups: &[ColoredMesh]) -> (Vec<f32>, Vec<f32>, String) {
     (positions, normals, json)
 }
 
-/// Render per-statement provenance groups using the default kernel (no persistent
+/// Render per-statement provenance groups using [`DefaultKernel`] (no persistent
 /// cache). See [`render_provenance_cached`].
-#[cfg(not(target_arch = "wasm32"))]
 pub fn render_provenance(node: &Node) -> Result<Vec<TaggedMesh>, GeomError> {
     let mut cache = GeomCache::new();
-    render_provenance_cached(node, &ManifoldKernel::new(), &mut cache)
-}
-
-/// See [`render_provenance`]. wasm target uses the pure-Rust kernel.
-#[cfg(target_arch = "wasm32")]
-pub fn render_provenance(node: &Node) -> Result<Vec<TaggedMesh>, GeomError> {
-    let mut cache = GeomCache::new();
-    render_provenance_cached(node, &RustManifoldKernel::new(), &mut cache)
+    render_provenance_cached(node, &DefaultKernel::new(), &mut cache)
 }
 
 /// Render the tree into fine-grained provenance groups for **hierarchical**
@@ -2166,7 +2139,7 @@ mod tests {
             Node::Sphere { r: 2.0, frags },
         ]);
         let (_, warns) =
-            render_cached_warns(&node, &ManifoldKernel::new(), &mut GeomCache::new()).unwrap();
+            render_cached_warns(&node, &DefaultKernel::new(), &mut GeomCache::new()).unwrap();
         assert!(
             warns.is_empty(),
             "convex minkowski should not warn: {warns:?}"
@@ -2197,7 +2170,7 @@ mod tests {
             },
         ]);
         let (mesh, warns) =
-            render_cached_warns(&node, &ManifoldKernel::new(), &mut GeomCache::new()).unwrap();
+            render_cached_warns(&node, &DefaultKernel::new(), &mut GeomCache::new()).unwrap();
         assert!(
             warns.is_empty(),
             "union of convex parts is exact: {warns:?}"
@@ -2242,7 +2215,7 @@ mod tests {
             },
         ]);
         let (_, warns) =
-            render_cached_warns(&node, &ManifoldKernel::new(), &mut GeomCache::new()).unwrap();
+            render_cached_warns(&node, &DefaultKernel::new(), &mut GeomCache::new()).unwrap();
         assert!(
             warns.iter().any(|w| w.contains("non-convex")),
             "expected non-convex warning for a concave leaf, got {warns:?}"
@@ -2516,7 +2489,7 @@ mod tests {
     /// Bake-off: the pure-Rust Manifold kernel must agree with the C++ Manifold
     /// kernel to within tolerance on a mixed union/difference/intersection model.
     #[test]
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "cpp-kernel", not(target_arch = "wasm32")))]
     fn kernels_agree() {
         let frags = FragmentSpec {
             fn_: 48.0,

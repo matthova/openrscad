@@ -9,3 +9,11 @@ publish = false
 openrscad-syntax = { workspace = true }
 openrscad-eval = { workspace = true }
 openrscad-geom = { workspace = true }
+
+[features]
+# Native geometry kernel: C++ Manifold (needs cmake + a C++ compiler). Build with
+# `--no-default-features` for the pure-Rust kernel.
+default = ["cpp-kernel"]
+cpp-kernel = ["openrscad-geom/cpp-kernel"]
+# Rayon parallelism in the pure-Rust kernel.
+parallel = ["openrscad-geom/parallel"]

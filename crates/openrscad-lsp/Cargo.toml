@@ -19,3 +19,11 @@ tower-lsp = "0.20"
 tokio = { version = "1", features = ["rt-multi-thread", "io-std", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[features]
+# Native geometry kernel: C++ Manifold (needs cmake + a C++ compiler). Build with
+# `--no-default-features` for the pure-Rust kernel.
+default = ["cpp-kernel"]
+cpp-kernel = ["openrscad-geom/cpp-kernel"]
+# Rayon parallelism in the pure-Rust kernel.
+parallel = ["openrscad-geom/parallel"]
